@@ -275,6 +275,28 @@ window.DisplayConfig = {
         amplitudeYPx: 3    // vertical; 0 = horizontal only
     },
 
+    // ---- D-pad volume control -------------------------------------------------
+    // The TV remote's own volume keys never reach the page (tested on the
+    // Bravia), so the D-pad does it: when NOTHING has D-pad focus (control bar
+    // hidden, no album/info-box focus, no queue panel open, no dropdown):
+    //   Up = volume up, Down = volume down (hold to repeat),
+    //   OK/Enter = mute (Roon's own mute: the stream keeps playing),
+    // The level is shown as a ring in the middle of the screen, filling with
+    // the accent colour, with the value (dB) in its centre; "Muted" when muted.
+    //   Right = reveal the control bar (this is what OK/Enter did before).
+    // Acts on the displayed zone's Roon outputs. An output without a volume
+    // control in Roon (fixed volume) shows "Volume fixed" instead.
+    volumeControl: {
+        enabled: true,
+        step: 1,            // outputs with a plain number scale: Roon volume steps per key press
+        stepDb: 1,          // outputs in dB: dB per key press (sent as an explicit amount, so it does
+                            // not depend on the step the device reports to Roon, e.g. 0.5 dB)
+        repeatGapMs: 150,   // minimum gap between commands while a key is held
+        toastMs: 2500,      // how long the volume message stays on screen
+        showExternalChanges: true // also show the gauge when the volume is changed elsewhere
+                                  // (Roon app on the iPad, another remote, the device itself)
+    },
+
     // ---- Queue panel behavior -----------------------------------------------
     queueBehavior: {
         openByDefault: false // true = queue panel is already open when the page loads,
@@ -4447,6 +4469,213 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
     // (e.g. the queue list) is untouched.
     window.addEventListener('touchstart', showControlBar, { passive: true });
 
+    // D-pad volume control (see DisplayConfig.volumeControl). Returns the small
+    // API the keydown handler below uses. All inline styles / textContent: no
+    // CSS var(), no innerHTML -- same WebView constraints as the rest of this file.
+    var volumeCtl = (function initVolumeControl() {
+        var vc = window.DisplayConfig.volumeControl;
+        if (!vc || !vc.enabled) return { enabled: false, adjust: function () {}, observeZone: function () {} };
+        var step = Number(vc.step) > 0 ? Number(vc.step) : 1;
+        var stepDb = Number(vc.stepDb) > 0 ? Number(vc.stepDb) : 1;
+        var toastMs = Number(vc.toastMs) > 0 ? Number(vc.toastMs) : 2500;
+        var repeatGap = Number(vc.repeatGapMs) > 0 ? Number(vc.repeatGapMs) : 150;
+        var MIN_GAP_MS = 100;
+        var lastCmdAt = 0;
+
+        // ---- on-screen message: a 270-degree gauge (opening at the bottom, like
+        // the streamer's own display) that fills with the accent colour, the
+        // level in the middle and a speaker icon in the gap (created on first use) ----
+        var SVGNS = 'http://www.w3.org/2000/svg';
+        var RING_R = 44;
+        var RING_C = 2 * Math.PI * RING_R;
+        var RING_SWEEP = RING_C * 0.75;     // 270 of 360 degrees
+        var ringEl = null, ringArc = null, ringMain = null, ringSub = null, ringWaves = null, ringSlash = null, ringTimer = null;
+        function svgEl(name, attrs) {
+            var el = document.createElementNS(SVGNS, name);
+            Object.keys(attrs).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+            return el;
+        }
+        function ensureRing() {
+            if (ringEl) return;
+            var accent = (window.DisplayConfig.colors && window.DisplayConfig.colors.accentColor) || 'rgb(0, 150, 255)';
+            // Outer box is larger than the gauge: it only carries a soft dark halo
+            // (solid behind the gauge, fading out), so the white text stays readable
+            // over any cover art without a hard-edged disc.
+            ringEl = document.createElement('div');
+            ringEl.style.cssText = 'position:fixed; left:50%; top:50%; width:40vh; height:40vh; margin-left:-20vh; margin-top:-20vh;' +
+                'z-index:130; opacity:0; transition:opacity 0.25s linear; pointer-events:none;' +
+                'background:radial-gradient(circle closest-side, rgba(20,19,19,0.82) 0%, rgba(20,19,19,0.82) 74%, rgba(20,19,19,0) 100%);';
+            var box = document.createElement('div');
+            box.style.cssText = 'position:absolute; left:5vh; top:5vh; width:30vh; height:30vh;';
+            var svg = svgEl('svg', { viewBox: '0 0 100 100' });
+            svg.style.cssText = 'position:absolute; left:0; top:0; width:100%; height:100%;';
+            // both arcs start at the lower left (135 degrees clockwise from 3 o'clock) and run 270 degrees
+            var common = { cx: '50', cy: '50', r: String(RING_R), fill: 'none', 'stroke-width': '7', 'stroke-linecap': 'round', transform: 'rotate(135 50 50)' };
+            var track = svgEl('circle', common);
+            track.setAttribute('stroke', 'rgba(190,190,190,0.25)');
+            track.setAttribute('stroke-dasharray', RING_SWEEP + ' ' + RING_C);
+            ringArc = svgEl('circle', common);
+            ringArc.setAttribute('stroke', accent);
+            ringArc.setAttribute('stroke-dasharray', '0 ' + RING_C);
+            ringArc.style.transition = 'stroke-dasharray 0.2s linear';
+            svg.appendChild(track);
+            svg.appendChild(ringArc);
+            // speaker icon in the gap at the bottom
+            var icon = svgEl('g', { transform: 'translate(50 87)', stroke: '#C6C7CA', fill: '#C6C7CA', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+            icon.appendChild(svgEl('path', { d: 'M-6,-2.6 h3.2 l4.6,-4 v13.2 l-4.6,-4 h-3.2 z' }));
+            ringWaves = svgEl('path', { d: 'M5.2,-3.4 a5,5 0 0 1 0,6.8 M8.2,-6 a9,9 0 0 1 0,12', fill: 'none' });
+            ringSlash = svgEl('path', { d: 'M-7.5,-7.5 L8.5,8.5', fill: 'none', stroke: '#fff', 'stroke-width': '2' });
+            ringSlash.style.display = 'none';
+            icon.appendChild(ringWaves);
+            icon.appendChild(ringSlash);
+            svg.appendChild(icon);
+            var centre = document.createElement('div');
+            centre.style.cssText = 'position:absolute; left:0; top:0; width:100%; height:100%; display:flex; flex-direction:column;' +
+                'align-items:center; justify-content:center; color:#fff; text-align:center; padding-bottom:1vh;' +
+                'font-family:"Lato","Noto Sans JP","Noto Sans KR","Noto Sans SC","Noto Sans TC",sans-serif;';
+            ringMain = document.createElement('div');
+            ringSub = document.createElement('div');
+            ringSub.style.cssText = 'font-size:2vh; color:#C6C7CA; margin-top:0.6vh; letter-spacing:0.05em;';
+            centre.appendChild(ringMain);
+            centre.appendChild(ringSub);
+            box.appendChild(svg);
+            box.appendChild(centre);
+            ringEl.appendChild(box);
+            document.body.appendChild(ringEl);
+        }
+        // main/sub: centre text; frac: 0..1 fills the gauge, null/0 leaves it empty;
+        // small: shrink the main text (words rather than a level); muted: crossed speaker
+        function showRing(main, sub, frac, small, muted) {
+            ensureRing();
+            ringMain.textContent = main;
+            ringMain.style.cssText = small ? 'font-size:2.8vh; font-weight:700; padding:0 3vh; line-height:1.15;'
+                                           : 'font-size:5.4vh; font-weight:500; letter-spacing:0.07em; line-height:1;';
+            ringSub.textContent = sub || '';
+            var f = frac == null ? 0 : Math.max(0, Math.min(1, frac));
+            ringArc.setAttribute('stroke-dasharray', (f * RING_SWEEP) + ' ' + RING_C);
+            ringArc.style.strokeOpacity = f > 0 ? '1' : '0'; // no round-cap dot on an empty gauge
+            ringWaves.style.display = muted ? 'none' : '';
+            ringSlash.style.display = muted ? '' : 'none';
+            ringEl.style.opacity = '1';
+            clearTimeout(ringTimer);
+            ringTimer = setTimeout(function () { ringEl.style.opacity = '0'; }, toastMs);
+        }
+
+        // ---- Roon side ----
+        function volumeOutputs(zone) {
+            return ((zone && zone.outputs) || []).filter(function (o) { return o && o.volume; });
+        }
+        // Muted by Roon's flag, or a dB output sitting at/below its own minimum
+        // (some devices implement mute as "volume to the floor", e.g. -100 dB).
+        function isMuted(v) {
+            if (v.is_muted === true) return true;
+            if (v.type === 'db' && typeof v.value === 'number') {
+                return typeof v.min === 'number' ? v.value <= v.min : v.value <= -99.9;
+            }
+            return false;
+        }
+        // Draws the gauge for one output's volume object; extraCount = other
+        // volume-controllable outputs in the same zone.
+        function renderVolume(v, extraCount) {
+            var extra = extraCount > 0 ? ' (+' + extraCount + ')' : '';
+            if (isMuted(v)) { showRing('Muted', extra.trim(), 0, false, true); return; }
+            if (v.type === 'incremental' || v.value == null) { showRing('Volume', extra.trim(), null, true); return; }
+            var frac = (v.max != null && v.min != null && v.max !== v.min) ? (v.value - v.min) / (v.max - v.min) : null;
+            if (v.type === 'db') showRing(v.value.toFixed(1), 'dB' + extra, frac, false); // always one decimal, like the streamer: -23.0
+            else showRing(String(Math.round(v.value)), 'Volume' + extra, frac, false);
+        }
+        function describe() {
+            var zone = currentZone();
+            if (!zone) return;
+            var outs = volumeOutputs(zone);
+            if (!outs.length) { showRing('Volume fixed', '', null, true); return; }
+            renderVolume(outs[0].volume, outs.length - 1);
+        }
+        // Roon announces the new level through the outputs subscription below, which
+        // draws the gauge with fresh data. This fallback only covers a command that
+        // produced no announcement (e.g. already at the limit): draw from the zone then.
+        var fallbackTimer = null, lastShownByEventAt = 0;
+        function done(err) {
+            if (err) { showRing('Volume error', String(err), null, true); return; }
+            var sentAt = Date.now();
+            clearTimeout(fallbackTimer);
+            fallbackTimer = setTimeout(function () {
+                if (lastShownByEventAt < sentAt) describe();
+            }, 1200);
+        }
+
+        // ---- volume changed anywhere (iPad, Roon app, the device itself) ----
+        // Remembers the last level seen per output; a difference on an output of the
+        // displayed zone draws the gauge. The first sighting of an output is only a
+        // baseline, so nothing pops up at start-up or when the zone is switched.
+        var seen = {};
+        var outputsSubscribedTo = null; // the core we subscribed through (re-subscribe after a reconnect)
+        function levelKey(v) { return v.value + '|' + (v.is_muted === true); }
+        function observeOutput(o, announce) {
+            if (!o || !o.volume || !o.output_id) return;
+            var k = levelKey(o.volume);
+            var changed = Object.prototype.hasOwnProperty.call(seen, o.output_id) && seen[o.output_id] !== k;
+            seen[o.output_id] = k;
+            if (!changed || !announce) return;
+            var zone = currentZone();
+            if (!zone) return;
+            var mine = (zone.outputs || []).some(function (zo) { return zo && zo.output_id === o.output_id; });
+            if (!mine) return;
+            lastShownByEventAt = Date.now();
+            renderVolume(o.volume, volumeOutputs(zone).length - 1);
+        }
+        function ensureOutputsSubscription() {
+            var core = window.roonCore;
+            if (!core || outputsSubscribedTo === core) return;
+            try {
+                core.services.RoonApiTransport.subscribe_outputs(function (response, msg) {
+                    if (response === 'Subscribed') {
+                        (msg.outputs || []).forEach(function (o) { observeOutput(o, false); });
+                    } else if (response === 'Changed') {
+                        (msg.outputs_added || []).forEach(function (o) { observeOutput(o, false); });
+                        (msg.outputs_changed || []).forEach(function (o) { observeOutput(o, true); });
+                    }
+                });
+                outputsSubscribedTo = core;
+            } catch (err) {
+                outputsSubscribedTo = null; // unavailable: the zone updates below take over
+            }
+        }
+        // Called by onRoonDisplayUpdate on every zone update.
+        function observeZone(zone) {
+            if (!vc.showExternalChanges || !zone) return;
+            ensureOutputsSubscription();
+            // With the outputs subscription running it is the single source; zone data
+            // can lag behind it and would make the gauge flicker back to an old value.
+            if (outputsSubscribedTo !== null) return;
+            (zone.outputs || []).forEach(function (o) { observeOutput(o, true); });
+        }
+
+        // action: 'up' | 'down' | 'mute'
+        function adjust(action, isRepeat) {
+            var now = Date.now();
+            if (now - lastCmdAt < (isRepeat ? repeatGap : MIN_GAP_MS)) return;
+            lastCmdAt = now;
+            var zone = currentZone();
+            if (!zone || !window.roonCore) { showRing('No active zone', '', null, true); return; }
+            var outs = volumeOutputs(zone);
+            if (!outs.length) { showRing('Volume fixed', '', null, true); return; }
+            var api = window.roonCore.services.RoonApiTransport;
+            if (action === 'mute') {
+                var muted = isMuted(outs[0].volume);
+                outs.forEach(function (o) { api.mute(o, muted ? 'unmute' : 'mute', done); });
+            } else {
+                var dir = action === 'up' ? 1 : -1;
+                outs.forEach(function (o) {
+                    if (o.volume.type === 'incremental') api.change_volume(o, 'relative', dir, done);
+                    else if (o.volume.type === 'db') api.change_volume(o, 'relative', dir * stepDb, done);
+                    else api.change_volume(o, 'relative_step', dir * step, done);
+                });
+            }
+        }
+        return { enabled: true, adjust: adjust, observeZone: observeZone };
+    })();
+
     // No Back/Escape handling here on purpose — on this device Back/Escape
     // exits the whole app to the TV's home screen rather than reaching us,
     // so it can't be used to close anything. Closing is done entirely via
@@ -4482,6 +4711,23 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
         }
 
         if (NAV_KEYS.indexOf(key) === -1) return;
+
+        // D-pad volume: only when nothing has D-pad focus (bar hidden, no
+        // album / info-box focus, queue panel closed, no dropdown open).
+        // Up/Down = volume (hold repeats), OK = mute, Right = reveal the bar.
+        if (volumeCtl.enabled && focusZone === 'bar' && !barVisible && !albumFocused &&
+            !infoBoxFocused && !queueOpen &&
+            (key === 'ArrowUp' || key === 'ArrowDown' || key === 'Enter' || key === 'ArrowRight')) {
+            e.preventDefault();
+            if (key === 'ArrowUp' || key === 'ArrowDown') {
+                volumeCtl.adjust(key === 'ArrowUp' ? 'up' : 'down', e.repeat);
+            } else if (!e.repeat) {
+                if (key === 'Enter') volumeCtl.adjust('mute', false);
+                else showControlBar(); // Right: reveal the bar (what OK did before)
+            }
+            return;
+        }
+
         if (e.repeat) { e.preventDefault(); return; }
 
         if (focusZone === 'artistDropdown') {
@@ -4764,6 +5010,7 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
 
     window.onRoonDisplayUpdate = function (zone) {
         if (!zone) return;
+        volumeCtl.observeZone(zone); // shows the volume gauge for changes made elsewhere (iPad, Roon app...)
 
         if (!albumInfoDebugCanaryLogged) {
             albumInfoDebugCanaryLogged = true;
