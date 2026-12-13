@@ -441,6 +441,16 @@
                 <input type="number" id="f_barAutoHideMs" step="500" min="500" max="30000">
             </div>
             <div class="field">
+                <label for="f_volumeStepDb">Volume step (dB)<span class="infoIcon" data-tip="How much each Up/Down press changes the volume of the zone shown on the display, for outputs whose volume is in dB (the D-pad's Up/Down act as volume when nothing else has focus). Outputs with a plain number scale use the device's own step instead. Default: 1 dB.">i</span></label>
+                <select id="f_volumeStepDb">
+                    <option value="0.5">0.5 dB</option>
+                    <option value="1">1 dB</option>
+                    <option value="2">2 dB</option>
+                    <option value="3">3 dB</option>
+                    <option value="6">6 dB</option>
+                </select>
+            </div>
+            <div class="field">
                 <label for="f_dimmingOverlayColor">Dimming overlay color<span class="infoIcon" data-tip="Color of the overlay used during anti-burn-in brightness/contrast sweeps on album art.">i</span></label>
                 <div class="colorRow">
                     <input type="color" id="f_dimmingOverlayColorPicker">
@@ -1082,6 +1092,22 @@
     });
 
     // ---- color <-> hex helpers (accentColor is stored as 'rgb(r, g, b)') ---
+    // Selects `value` in a <select>; a value that isn't among its options (a
+    // hand-edited display_ui.html, say) is added as an extra option rather
+    // than silently dropped, so saving never changes it. undefined/null (the
+    // block is missing in an older display_ui.html) falls back to `fallback`.
+    function setSelectValue(select, value, fallback) {
+        const v = String(value == null ? fallback : value);
+        const known = Array.prototype.some.call(select.options, function (o) { return o.value === v; });
+        if (!known) {
+            const opt = document.createElement('option');
+            opt.value = v;
+            opt.textContent = v + ' dB';
+            select.appendChild(opt);
+        }
+        select.value = v;
+    }
+
     function rgbStringToHex(rgbStr) {
         const m = /(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(rgbStr || '');
         if (!m) return '#000000';
@@ -1147,6 +1173,7 @@
             document.getElementById('f_queuePanelOpacity').value = lf.queuePanelOpacity;
             document.getElementById('f_controlBarBackgroundOpacity').value = lf.controlBarBackgroundOpacity;
             document.getElementById('f_barAutoHideMs').value = lf.barAutoHideMs;
+            setSelectValue(document.getElementById('f_volumeStepDb'), lf.volumeStepDb, 1);
             document.getElementById('f_dimmingOverlayColor').value = lf.dimmingOverlayColor || '';
             document.getElementById('f_dimmingOverlayColorPicker').value = rgbStringToHex(lf.dimmingOverlayColor);
             document.getElementById('f_albumCoverWidthPercent').value = lf.albumCoverWidthPercent;
@@ -1535,6 +1562,7 @@
             queuePanelOpacity: parseFloat(document.getElementById('f_queuePanelOpacity').value),
             controlBarBackgroundOpacity: parseFloat(document.getElementById('f_controlBarBackgroundOpacity').value),
             barAutoHideMs: parseFloat(document.getElementById('f_barAutoHideMs').value),
+            volumeStepDb: parseFloat(document.getElementById('f_volumeStepDb').value),
             dimmingOverlayColor: document.getElementById('f_dimmingOverlayColor').value,
             albumCoverWidthPercent: parseFloat(document.getElementById('f_albumCoverWidthPercent').value),
             albumCoverMaxHeightVh: parseFloat(document.getElementById('f_albumCoverMaxHeightVh').value),

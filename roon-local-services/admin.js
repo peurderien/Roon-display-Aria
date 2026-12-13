@@ -325,6 +325,23 @@ function findBlock(html, blockKey) {
 // config.json/.env directly).
 const DISPLAY_DEFAULT_FIELDS = JSON.parse(fs.readFileSync(DISPLAY_DEFAULTS_PATH, 'utf8'));
 
+// Fields added after display-defaults.json first shipped. Appended here when
+// the file on disk doesn't have them yet, so an existing install keeps
+// working without hand-editing that file (they get written into it the next
+// time it is rewritten, e.g. by a "save as default"). `optional`: skipped
+// silently, rather than failing the whole save, if display_ui.html predates
+// the block they live in.
+const BUILT_IN_DISPLAY_FIELDS = [
+    // D-pad volume: dB per Up/Down press (see DisplayConfig.volumeControl in
+    // display_ui.html). Hard-coded default: 1 dB.
+    { key: 'volumeStepDb', block: 'volumeControl', prop: 'stepDb', type: 'number', default: 1, category: 'lookAndFeel', optional: true }
+];
+BUILT_IN_DISPLAY_FIELDS.forEach(function (field) {
+    if (!DISPLAY_DEFAULT_FIELDS.some(function (f) { return f.key === field.key; })) {
+        DISPLAY_DEFAULT_FIELDS.push(field);
+    }
+});
+
 function fieldsByCategory(category) {
     return DISPLAY_DEFAULT_FIELDS.filter(function (f) { return f.category === category; });
 }
@@ -462,6 +479,7 @@ function writeDisplayUiFields(fields, updates) {
     let html = fs.readFileSync(uiPath, 'utf8');
     fields.forEach(function (field) {
         if (Object.prototype.hasOwnProperty.call(updates, field.key)) {
+            if (field.optional && !findBlock(html, field.block)) return; // older display_ui.html without this block
             html = applyFieldUpdate(html, field, updates[field.key]);
         }
     });
@@ -770,7 +788,8 @@ function registerAdminRoutes(app) {
         } catch (err) {
             return res.status(500).json({ error: 'could not read display_ui.html: ' + err.message });
         }
-        fieldDef.default = extractField(html, fieldDef);
+        const liveValue = extractField(html, fieldDef);
+        if (liveValue !== undefined) fieldDef.default = liveValue; // undefined = block missing in an older display_ui.html: keep the old default
         try {
             writeDisplayDefaultsFile();
         } catch (err) {
@@ -798,7 +817,8 @@ function registerAdminRoutes(app) {
             return res.status(500).json({ error: 'could not read display_ui.html: ' + err.message });
         }
         fields.forEach(function (fieldDef) {
-            fieldDef.default = extractField(html, fieldDef);
+            const liveValue = extractField(html, fieldDef);
+            if (liveValue !== undefined) fieldDef.default = liveValue;
         });
         try {
             writeDisplayDefaultsFile();
