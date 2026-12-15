@@ -4652,9 +4652,10 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
         }
 
         // action: 'up' | 'down' | 'mute'
-        function adjust(action, isRepeat) {
+        var lastMuteSent = null;
+        function adjust(action, isRepeat, force, invert) {
             var now = Date.now();
-            if (now - lastCmdAt < (isRepeat ? repeatGap : MIN_GAP_MS)) return;
+            if (!force && now - lastCmdAt < (isRepeat ? repeatGap : MIN_GAP_MS)) return;
             lastCmdAt = now;
             var zone = currentZone();
             if (!zone || !window.roonCore) { showRing('No active zone', '', null, true); return; }
@@ -4663,7 +4664,11 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
             var api = window.roonCore.services.RoonApiTransport;
             if (action === 'mute') {
                 var muted = isMuted(outs[0].volume);
-                outs.forEach(function (o) { api.mute(o, muted ? 'unmute' : 'mute', done); });
+                // Taking back the mute just sent (long press): the output state
+                // may not have refreshed yet, so invert what was sent instead.
+                if (invert && lastMuteSent) muted = (lastMuteSent === 'mute');
+                lastMuteSent = muted ? 'unmute' : 'mute';
+                outs.forEach(function (o) { api.mute(o, lastMuteSent, done); });
             } else {
                 var dir = action === 'up' ? 1 : -1;
                 outs.forEach(function (o) {
@@ -4715,23 +4720,30 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
         // D-pad volume: only when nothing has D-pad focus (bar hidden, no
         // album / info-box focus, no dropdown open; queue closed, or open
         // with no track selected -- neutral or highlight timed out).
-        // Up/Down = volume (hold repeats). OK: short press = mute (applied on
-        // release), long press (~0.6 s) = reveal the control bar, always.
+        // Up/Down = volume (hold repeats). OK: 1 click = reveal the control bar, 2 clicks = mute.
         // Left/Right are untouched (they only move focus, never open the bar).
         var volIdle = volumeCtl.enabled && !barVisible && !albumFocused && !infoBoxFocused &&
             (focusZone === 'bar' || (queueOpen && focusZone === 'queue' && !rowHighlightVisible));
         if (volIdle && (key === 'ArrowUp' || key === 'ArrowDown' || key === 'Enter')) {
             e.preventDefault();
             if (key === 'Enter') {
-                if (!e.repeat) {
-                    queueOkFired = false;
-                    clearTimeout(queueOkTimer);
-                    queueOkTimer = setTimeout(function () {
-                        queueOkTimer = null;
-                        queueOkFired = true;
+                // OK with nothing focused: one click = reveal the bar (the
+                // original behaviour, after a short wait to rule out a second
+                // click), two clicks = mute. A held OK (e.repeat, or fresh
+                // keydowns <150 ms apart) is swallowed so it can't count as
+                // a double click.
+                var okNow = Date.now(), okGap = okNow - okLastAt;
+                okLastAt = okNow;
+                if (e.repeat || okGap < 150) return;
+                if (okTimer) {
+                    clearTimeout(okTimer);
+                    okTimer = null;
+                    volumeCtl.adjust('mute', false, true, false);
+                } else {
+                    okTimer = setTimeout(function () {
+                        okTimer = null;
                         if (focusZone === 'queue') exitQueueFocusToBar(); else showControlBar();
-                    }, 600);
-                    queueOkPending = true;
+                    }, 350);
                 }
             } else {
                 volumeCtl.adjust(key === 'ArrowUp' ? 'up' : 'down', e.repeat);
@@ -4984,16 +4996,7 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
         }
     });
 
-    // Nothing focused: short OK = mute, long OK = reveal bar
-    // (see the D-pad volume block in the keydown handler).
-    var queueOkTimer = null, queueOkFired = false, queueOkPending = false;
-    window.addEventListener('keyup', function (e) {
-        if (e.key !== 'Enter' || !queueOkPending) return;
-        queueOkPending = false;
-        if (queueOkTimer) { clearTimeout(queueOkTimer); queueOkTimer = null; }
-        if (!queueOkFired) volumeCtl.adjust('mute', false);
-        queueOkFired = false;
-    });
+    var okLastAt = 0, okTimer = null; // OK with nothing focused: 1 click = bar, 2 clicks = mute (see keydown handler)
 
     // Resolves the tap-vs-hold decision armed in the keydown handler above.
     window.addEventListener('keyup', function (e) {
