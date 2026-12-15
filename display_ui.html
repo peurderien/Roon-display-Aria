@@ -4713,17 +4713,28 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
         if (NAV_KEYS.indexOf(key) === -1) return;
 
         // D-pad volume: only when nothing has D-pad focus (bar hidden, no
-        // album / info-box focus, queue panel closed, no dropdown open).
-        // Up/Down = volume (hold repeats), OK = mute, Right = reveal the bar.
-        if (volumeCtl.enabled && focusZone === 'bar' && !barVisible && !albumFocused &&
-            !infoBoxFocused && !queueOpen &&
-            (key === 'ArrowUp' || key === 'ArrowDown' || key === 'Enter' || key === 'ArrowRight')) {
+        // album / info-box focus, no dropdown open; queue closed, or open
+        // with no track selected -- neutral or highlight timed out).
+        // Up/Down = volume (hold repeats). OK: short press = mute (applied on
+        // release), long press (~0.6 s) = reveal the control bar, always.
+        // Left/Right are untouched (they only move focus, never open the bar).
+        var volIdle = volumeCtl.enabled && !barVisible && !albumFocused && !infoBoxFocused &&
+            (focusZone === 'bar' || (queueOpen && focusZone === 'queue' && !rowHighlightVisible));
+        if (volIdle && (key === 'ArrowUp' || key === 'ArrowDown' || key === 'Enter')) {
             e.preventDefault();
-            if (key === 'ArrowUp' || key === 'ArrowDown') {
+            if (key === 'Enter') {
+                if (!e.repeat) {
+                    queueOkFired = false;
+                    clearTimeout(queueOkTimer);
+                    queueOkTimer = setTimeout(function () {
+                        queueOkTimer = null;
+                        queueOkFired = true;
+                        if (focusZone === 'queue') exitQueueFocusToBar(); else showControlBar();
+                    }, 600);
+                    queueOkPending = true;
+                }
+            } else {
                 volumeCtl.adjust(key === 'ArrowUp' ? 'up' : 'down', e.repeat);
-            } else if (!e.repeat) {
-                if (key === 'Enter') volumeCtl.adjust('mute', false);
-                else showControlBar(); // Right: reveal the bar (what OK did before)
             }
             return;
         }
@@ -4971,6 +4982,17 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
                 }
                 break;
         }
+    });
+
+    // Nothing focused: short OK = mute, long OK = reveal bar
+    // (see the D-pad volume block in the keydown handler).
+    var queueOkTimer = null, queueOkFired = false, queueOkPending = false;
+    window.addEventListener('keyup', function (e) {
+        if (e.key !== 'Enter' || !queueOkPending) return;
+        queueOkPending = false;
+        if (queueOkTimer) { clearTimeout(queueOkTimer); queueOkTimer = null; }
+        if (!queueOkFired) volumeCtl.adjust('mute', false);
+        queueOkFired = false;
     });
 
     // Resolves the tap-vs-hold decision armed in the keydown handler above.
