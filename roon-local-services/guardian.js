@@ -20,6 +20,11 @@
 //     installing a newer version) -> adopt it as the new protected backup.
 //   - marker present and content matches the backup -> nothing to do.
 //
+// Whenever Roon's stock version of one of these files replaces ours (or is
+// about to be patched, for cast.js), a copy of Roon's version is first saved
+// in an "Original" folder next to display_ui.js, with a timestamp in the
+// name, so nothing Roon ships is ever lost (see saveOriginal() below).
+//
 // Runs on a plain setInterval poll (not fs.watch) -- more reliable across
 // however Roon's updater actually replaces the file on disk (in place,
 // rename-swap, whole-directory replace, etc.), and a music display doesn't
@@ -36,6 +41,8 @@ const JS_BACKUP_PATH = path.join(BACKUP_DIR, 'display_ui.js');
 const HTML_MARKER = /window\.DisplayConfig\s*=/;
 const JS_MARKER = /DISPLAY_UI_JS_VERSION\s*=/;
 const DEFAULT_INTERVAL_MS = 60000;
+const ORIGINAL_DIR_NAME = 'Original';   // created next to display_ui.js
+const ORIGINAL_KEEP = 10;               // newest copies kept per file
 
 // ---- cast.js patch: disable Roon's burn-in drift ------------------------
 // Roon (since ~Nov 2026) moves #uiParent by up to 12 px every minute and
@@ -69,6 +76,58 @@ const CAST_PATCH = [
 function getDisplayUiPath() {
     const p = process.env.ROON_DISPLAY_UI_PATH;
     return p && p.trim() ? p.trim() : null;
+}
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+function timestampNow() {
+    const d = new Date();
+    return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '_' +
+           pad2(d.getHours()) + pad2(d.getMinutes());
+}
+
+// Saves Roon's own version of a file (the one about to be replaced/patched)
+// as Original/<name>_<YYYYMMDD_hhmm><ext>, next to display_ui.js. Skipped
+// when identical to the newest copy already there; only the newest
+// ORIGINAL_KEEP copies per file are kept. Never throws: a failure here must
+// not stop the restore/patch that matters.
+function saveOriginal(dir, fileName, content) {
+    try {
+        const origDir = path.join(dir, ORIGINAL_DIR_NAME);
+        if (!fs.existsSync(origDir)) fs.mkdirSync(origDir, { recursive: true });
+        const ext = path.extname(fileName);
+        const base = path.basename(fileName, ext);
+        const re = new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '_\\d{8}_\\d{4}(?:-\\d+)?' + ext.replace(/\./g, '\\.') + '$');
+        // oldest -> newest: compared without the extension, so "x_T" < "x_T-002" < "x_T-003"
+        const byAge = function (a, b) {
+            const ka = path.basename(a, ext), kb = path.basename(b, ext);
+            return ka < kb ? -1 : ka > kb ? 1 : 0;
+        };
+        const existing = fs.readdirSync(origDir).filter(function (f) { return re.test(f); }).sort(byAge);
+        if (existing.length) {
+            const newest = fs.readFileSync(path.join(origDir, existing[existing.length - 1]), 'utf8');
+            if (newest === content) return null; // already have exactly this version
+        }
+        // two versions within the same minute: never overwrite, number them (-002, -003, ...)
+        const ts = timestampNow();
+        let maxN = 0;
+        existing.forEach(function (f) {
+            const key = path.basename(f, ext), prefix = base + '_' + ts;
+            if (key === prefix) maxN = Math.max(maxN, 1);
+            else if (key.indexOf(prefix + '-') === 0) maxN = Math.max(maxN, parseInt(key.slice(prefix.length + 1), 10) || 1);
+        });
+        const target = path.join(origDir, base + '_' + ts + (maxN ? '-' + String(maxN + 1).padStart(3, '0') : '') + ext);
+        fs.writeFileSync(target, content);
+        existing.push(path.basename(target));
+        existing.sort(byAge);
+        while (existing.length > ORIGINAL_KEEP) {
+            try { fs.unlinkSync(path.join(origDir, existing.shift())); } catch (e) { break; }
+        }
+        console.log('[guardian] saved Roon\'s original ' + fileName + ' -> ' + target);
+        return target;
+    } catch (err) {
+        console.warn('[guardian] could not save original ' + fileName + ' (non-fatal): ' + err.message);
+        return null;
+    }
 }
 
 function ensureBackupDir() {
@@ -108,6 +167,7 @@ function checkFile(label, livePath, backupPath, marker) {
     }
 
     if (!marker.test(liveContent)) {
+        saveOriginal(path.dirname(livePath), path.basename(livePath), liveContent); // Roon's stock version, before we restore ours
         if (backupContent !== null) {
             fs.writeFileSync(livePath, backupContent);
             notify(label + ' was reset by a Roon update -- restored your customized version.');
@@ -150,6 +210,7 @@ function checkCastPatch(castPath) {
     try {
         ensureBackupDir();
         fs.writeFileSync(path.join(BACKUP_DIR, 'cast.original.js'), live);
+        saveOriginal(path.dirname(castPath), 'cast.js', live);
         const tmp = castPath + '.guardian.tmp';
         fs.writeFileSync(tmp, live + (live.endsWith('\n') ? '' : '\n') + CAST_PATCH);
         fs.renameSync(tmp, castPath);

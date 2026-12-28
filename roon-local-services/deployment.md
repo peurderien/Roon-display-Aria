@@ -97,6 +97,7 @@ What's actually on disk after a successful install, on both sides of the two loc
 
 /Applications/Roon.app/Contents/Resources/webroot/
 ├── display_ui.html, display_ui.js                      <- always current, inside Roon's own bundle (see "When Roon Updates")
+├── Original/                                           <- created by guardian.js: Roon's own versions of display_ui.html/.js and cast.js, saved with a timestamp before they are replaced/patched
 └── display_ui.html.backup-TIMESTAMP, display_ui.js.backup-TIMESTAMP   <- one pair per install/update run that found something already there
 ```
 
@@ -231,9 +232,11 @@ Since `roon-local-services/` lives outside Roon's own app bundle, a Roon update 
 `display_ui.html` and `display_ui.js`, however, live **inside** `Roon.app`'s own bundle and get overwritten by Roon's own stock versions on every update. **This is now handled automatically by the Guardian (`guardian.js`)** -- no manual redeploy needed:
 
 - Every 60 seconds (and once immediately whenever the proxy starts, so a reboot-triggered update is caught right away), the proxy checks both files for our markers (`window.DisplayConfig` in `display_ui.html`, `DISPLAY_UI_JS_VERSION` in `display_ui.js`). Roon's own stock files never contain these.
-- If a marker is **missing**, the Guardian assumes Roon just overwrote the file and immediately restores its own protected backup (kept in `roon-local-services/backups/`), then fires a macOS notification ("display_ui.html was reset by a Roon update -- restored your customized version.") and logs it.
+- If a marker is **missing**, the Guardian assumes Roon just overwrote the file. It first saves Roon's version of the file in the **`Original/`** folder next to `display_ui.js` (see below), then immediately restores its own protected backup (kept in `roon-local-services/backups/`), then fires a macOS notification ("display_ui.html was reset by a Roon update -- restored your customized version.") and logs it.
 - If a marker is **present** but the content differs from the backup, the Guardian assumes this is a legitimate new version (an admin save, or you manually installing a file I sent you) and quietly adopts it as the new protected backup -- no notification, just a log line.
 - An admin save to Look and Feel/Data Sources/Logs (or the Network tab's PROXY_HOST sync) refreshes the backup immediately, not on the next 60s tick.
+
+**The `Original/` folder.** Whenever Roon's stock `display_ui.html` / `display_ui.js` replace ours, or Roon's `cast.js` is about to be patched, the Guardian first saves Roon's version in `Original/`, which sits in the same folder as `display_ui.js` (`/Applications/Roon.app/Contents/Resources/webroot/Original/`). Files are named with the date and time (to the minute) they were saved, as `<name>_YYYYMMDD_hhmm`, e.g. `display_ui_20261228_0027.html`, `display_ui_20261228_0027.js`, `cast_20261228_0027.js`. A version identical to the newest copy already there is not saved again, and only the newest 10 copies of each file are kept. The folder is created automatically on first use. Note that it lives inside `Roon.app`, so a Roon update may remove it along with the rest of the bundle's contents; copy out anything you want to keep long-term.
 
 What this means in practice:
 1.  After a Roon update, give it up to a minute (or just restart the proxy, which checks immediately) -- the customized `display_ui.html`/`.js` come back on their own.
@@ -247,7 +250,7 @@ What this means in practice:
 Since a recent Roon Server update (noticed around mid-November 2026), Roon's own `cast.js` (served next to `display_ui.html`) includes an OLED burn-in protection, `applyBurnIn`. While a zone plays it moves the whole interface (`#uiParent`) to a new point on a ~12 px orbit every minute, enlarges it by ~2.4% so no edge shows, and dims it to 0.85 after 10 minutes. On a TV this reads as the picture being slightly **zoomed with the screen edges cropped**, and the centering shifting a little over time. It only affects the Cast receiver page -- Safari, YouTube and a Chrome tab cast don't pass through it, which is why they look normal. This project already protects the panel itself (image rotation, background dimming), so the Guardian switches the drift off:
 
 - `cast.js` is Roon's file, so it is **not** backed up and restored wholesale -- that would block Roon's own fixes in it. Instead the Guardian appends a small block, marked `ROON-DISPLAY-NO-BURNIN-DRIFT`, to the end of whatever `cast.js` Roon currently ships. It re-assigns `applyBurnIn` to a function that leaves `#uiParent` with no transform and no filter. Nothing in Roon's code is edited.
-- If the marker is **missing** (first run, or a Roon update replaced the file), the Guardian saves Roon's version to `roon-local-services/backups/cast.original.js`, appends the block, and fires a macOS notification ("cast.js had Roon's burn-in drift enabled -- switched it off"). If the marker is present, nothing happens.
+- If the marker is **missing** (first run, or a Roon update replaced the file), the Guardian saves Roon's version to `roon-local-services/backups/cast.original.js` (and, with a timestamp, to `Original/`), appends the block, and fires a macOS notification ("cast.js had Roon's burn-in drift enabled -- switched it off"). If the marker is present, nothing happens.
 - If a future Roon version no longer contains `applyBurnIn` (removed or renamed), the Guardian logs `cast.js has no applyBurnIn -- nothing to patch` and leaves the file alone. A renamed function would need the patch updated.
 - `cast.js` is loaded once when the Cast session starts, so after the patch is applied, **stop and restart the cast to the TV** to see the effect.
 - To undo it: stop the proxy, copy `backups/cast.original.js` over Roon's `cast.js`, and remove the patch block from `guardian.js` (otherwise it is re-applied within a minute).

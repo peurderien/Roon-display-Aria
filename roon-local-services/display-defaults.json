@@ -120,6 +120,22 @@
     "category": "lookAndFeel"
   },
   {
+    "key": "volumeIndicatorEnabled",
+    "block": "volumeIndicator",
+    "prop": "enabled",
+    "type": "bool",
+    "default": true,
+    "category": "lookAndFeel"
+  },
+  {
+    "key": "volumeIndicatorShowDb",
+    "block": "volumeIndicator",
+    "prop": "showDb",
+    "type": "bool",
+    "default": true,
+    "category": "lookAndFeel"
+  },
+  {
     "key": "artistArtSaturate",
     "block": "artistArt",
     "prop": "saturate",

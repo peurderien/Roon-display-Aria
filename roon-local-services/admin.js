@@ -334,7 +334,10 @@ const DISPLAY_DEFAULT_FIELDS = JSON.parse(fs.readFileSync(DISPLAY_DEFAULTS_PATH,
 const BUILT_IN_DISPLAY_FIELDS = [
     // D-pad volume: dB per Up/Down press (see DisplayConfig.volumeControl in
     // display_ui.html). Hard-coded default: 1 dB.
-    { key: 'volumeStepDb', block: 'volumeControl', prop: 'stepDb', type: 'number', default: 1, category: 'lookAndFeel', optional: true }
+    { key: 'volumeStepDb', block: 'volumeControl', prop: 'stepDb', type: 'number', default: 1, category: 'lookAndFeel', optional: true },
+    // Volume triangle + dB reading next to the clock (DisplayConfig.volumeIndicator).
+    { key: 'volumeIndicatorEnabled', block: 'volumeIndicator', prop: 'enabled', type: 'bool', default: true, category: 'lookAndFeel', optional: true },
+    { key: 'volumeIndicatorShowDb', block: 'volumeIndicator', prop: 'showDb', type: 'bool', default: true, category: 'lookAndFeel', optional: true }
 ];
 BUILT_IN_DISPLAY_FIELDS.forEach(function (field) {
     if (!DISPLAY_DEFAULT_FIELDS.some(function (f) { return f.key === field.key; })) {

@@ -514,6 +514,14 @@
                 <label for="f_clockHour12">Use 12h (AM/PM)<span class="infoIcon" data-tip="Unchecked = 24h (e.g. 14:05). Checked = 12h with AM/PM (e.g. 2:05 PM).">i</span></label>
                 <input type="checkbox" id="f_clockHour12">
             </div>
+            <div class="field">
+                <label for="f_volumeIndicatorEnabled">Volume indicator<span class="infoIcon" data-tip="A small volume triangle to the right of the clock, filling from the left as the volume goes up (full at the maximum, empty at the minimum). It follows the clock's burn-in shift and is shown only while the clock is enabled. The whole indicator is hidden for outputs with fixed volume. Default: on.">i</span></label>
+                <input type="checkbox" id="f_volumeIndicatorEnabled">
+            </div>
+            <div class="field">
+                <label for="f_volumeIndicatorShowDb">Show dB reading<span class="infoIcon" data-tip="Next to the volume triangle, show the level as text (e.g. -23.0dB; 'Muted' when muted). Unchecked = triangle only. Default: on.">i</span></label>
+                <input type="checkbox" id="f_volumeIndicatorShowDb">
+            </div>
         </fieldset>
 
         <fieldset>
@@ -1187,6 +1195,8 @@
             document.getElementById('f_clockEnabled').checked = lf.clockEnabled !== false;
             document.getElementById('f_clockFontSize').value = lf.clockFontSize || '';
             document.getElementById('f_clockHour12').checked = lf.clockHour12 === true;
+            document.getElementById('f_volumeIndicatorEnabled').checked = lf.volumeIndicatorEnabled !== false;
+            document.getElementById('f_volumeIndicatorShowDb').checked = lf.volumeIndicatorShowDb !== false;
             document.getElementById('f_artistArtSaturate').value = lf.artistArtSaturate || '';
             document.getElementById('f_artistArtContrast').value = lf.artistArtContrast || '';
             document.getElementById('f_artistArtBrightness').value = lf.artistArtBrightness || '';
@@ -1575,6 +1585,8 @@
             clockEnabled: document.getElementById('f_clockEnabled').checked,
             clockFontSize: document.getElementById('f_clockFontSize').value,
             clockHour12: document.getElementById('f_clockHour12').checked,
+            volumeIndicatorEnabled: document.getElementById('f_volumeIndicatorEnabled').checked,
+            volumeIndicatorShowDb: document.getElementById('f_volumeIndicatorShowDb').checked,
             artistArtSaturate: document.getElementById('f_artistArtSaturate').value,
             artistArtContrast: document.getElementById('f_artistArtContrast').value,
             artistArtBrightness: document.getElementById('f_artistArtBrightness').value,
