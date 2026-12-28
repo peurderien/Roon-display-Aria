@@ -275,6 +275,19 @@ window.DisplayConfig = {
         amplitudeYPx: 3    // vertical; 0 = horizontal only
     },
 
+    // ---- Volume indicator next to the clock -----------------------------------
+    // A small ramp-shaped triangle (sharp corners, thin line, as tall as the digits) to the right of the clock,
+    // filling from the left with the accent colour: full at the output's
+    // maximum, empty at its minimum. Beside it the level as text (one decimal,
+    // "-23.0dB"; "Muted" when muted; nothing at all for outputs without
+    // volume control). It lives inside #clockDisplay, so it follows the clock's
+    // pixel shift, and is only shown while clock.enabled is true. It follows
+    // volume changes from anywhere (remote, iPad, Roon app, the device itself).
+    volumeIndicator: {
+        enabled: true,
+        showDb: true       // false = triangle only, no text
+    },
+
     // ---- D-pad volume control -------------------------------------------------
     // The TV remote's own volume keys never reach the page (tested on the
     // Bravia), so the D-pad does it: when NOTHING has D-pad focus (control bar
@@ -4134,10 +4147,100 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
                     text += ' ' + now.getDate() + '/' + String(now.getMonth() + 1).padStart(2, '0');
                 }
             }
-            clockEl.textContent = text;
+            clockTextEl.textContent = text;
         }
+        // The clock text gets its own element so the volume indicator can
+        // sit beside it inside #clockDisplay (and share its pixel shift).
+        var clockTextEl = document.createElement('span');
+        clockTextEl.id = 'clockText';
+        clockEl.appendChild(clockTextEl);
         renderClock();
         setInterval(renderClock, 1000); // cheap; keeps the minute boundary exact without extra scheduling logic
+    })();
+
+    // Volume indicator beside the clock (see DisplayConfig.volumeIndicator).
+    var volumeIndicator = (function initVolumeIndicator() {
+        var cfg = window.DisplayConfig.volumeIndicator;
+        var clockEl = document.getElementById('clockDisplay');
+        if (!cfg || !cfg.enabled || !clockEl || !window.DisplayConfig.clock || !window.DisplayConfig.clock.enabled) return null;
+        var SVGNS = 'http://www.w3.org/2000/svg';
+        var W = 22, H = 14;
+        var accent = (window.DisplayConfig.colors && window.DisplayConfig.colors.accentColor) || 'rgb(0, 150, 255)';
+        function svgEl(name, attrs) {
+            var el = document.createElementNS(SVGNS, name);
+            Object.keys(attrs).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+            return el;
+        }
+        // ramp: right angle at the bottom right, sharp corners, thin line
+        var pathD = 'M0.5,' + (H - 0.5) + ' L' + (W - 0.5) + ',' + (H - 0.5) + ' L' + (W - 0.5) + ',0.5 Z';
+
+        var wrap = document.createElement('span');
+        wrap.id = 'volumeIndicator';
+        wrap.style.cssText = 'display:none; align-items:center; height:1em; margin-left:1.6em; white-space:nowrap;';
+        var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H });
+        svg.style.cssText = 'width:1.13em; height:0.72em; overflow:visible; flex:none;'; // as tall as the digits
+        var clipId = 'volIndClip';
+        var clip = svgEl('clipPath', { id: clipId });
+        var clipRect = svgEl('rect', { x: '0', y: '0', width: '0', height: String(H) });
+        clip.appendChild(clipRect);
+        var fill = svgEl('path', { d: pathD, fill: accent, stroke: 'none', 'clip-path': 'url(#' + clipId + ')' });
+        var outline = svgEl('path', { d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': '0.9', 'stroke-linejoin': 'miter' });
+        svg.appendChild(clip);
+        svg.appendChild(fill);
+        svg.appendChild(outline);
+        var label = document.createElement('span');
+        label.style.cssText = 'margin-left:0.3em; font-variant-numeric:tabular-nums; min-width:7ch; display:inline-block;';
+        wrap.appendChild(svg);
+        wrap.appendChild(label);
+        clockEl.appendChild(wrap);
+
+        var showDb = cfg.showDb !== false;
+        var latest = {};   // output_id -> volume object, from the outputs subscription
+        var subscribedTo = null;
+
+        function render() {
+            var zone = currentZone();
+            if (!zone) { wrap.style.display = 'none'; return; }
+            var outs = (zone.outputs || []).filter(function (o) { return o && o.volume; });
+            if (!outs.length) { wrap.style.display = 'none'; return; } // fixed-volume output: nothing shown
+            wrap.style.display = 'flex';
+            var o = outs[0];
+            var v = latest[o.output_id] || o.volume;
+            var muted = v.is_muted === true ||
+                (v.type === 'db' && typeof v.value === 'number' && (typeof v.min === 'number' ? v.value <= v.min : v.value <= -99.9));
+            var frac = 0;
+            if (!muted && typeof v.value === 'number') {
+                var lo = typeof v.min === 'number' ? v.min : (v.type === 'db' ? -100 : 0);
+                var hi = typeof v.max === 'number' ? v.max : (v.type === 'db' ? 0 : 100);
+                if (hi > lo) frac = Math.max(0, Math.min(1, (v.value - lo) / (hi - lo)));
+            }
+            clipRect.setAttribute('width', String(frac * W));
+            outline.style.opacity = muted ? '0.45' : '1';
+            if (!showDb) { label.textContent = ''; return; }
+            if (muted) label.textContent = 'Muted';
+            else if (typeof v.value !== 'number') label.textContent = '';
+            else if (v.type === 'db') label.textContent = v.value.toFixed(1) + 'dB';
+            else label.textContent = String(Math.round(v.value));
+        }
+
+        function ensureSubscription() {
+            var core = window.roonCore;
+            if (!core || subscribedTo === core) return;
+            try {
+                core.services.RoonApiTransport.subscribe_outputs(function (response, msg) {
+                    function take(o) { if (o && o.output_id && o.volume) latest[o.output_id] = o.volume; }
+                    if (response === 'Subscribed') (msg.outputs || []).forEach(take);
+                    else if (response === 'Changed') {
+                        (msg.outputs_added || []).forEach(take);
+                        (msg.outputs_changed || []).forEach(take);
+                    } else return;
+                    render();
+                });
+                subscribedTo = core;
+            } catch (err) { subscribedTo = null; }
+        }
+        // zone updates: (re)subscribe if needed, and redraw (zone/output switch)
+        return { update: function () { ensureSubscription(); render(); } };
     })();
 
     // OLED pixel shift (see DisplayConfig.pixelShift): nudges the always-on
@@ -5036,6 +5139,7 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
     window.onRoonDisplayUpdate = function (zone) {
         if (!zone) return;
         volumeCtl.observeZone(zone); // shows the volume gauge for changes made elsewhere (iPad, Roon app...)
+        if (volumeIndicator) volumeIndicator.update(); // volume triangle + dB beside the clock
 
         if (!albumInfoDebugCanaryLogged) {
             albumInfoDebugCanaryLogged = true;
