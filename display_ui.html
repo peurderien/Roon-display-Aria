@@ -277,7 +277,7 @@ window.DisplayConfig = {
 
     // ---- Volume indicator next to the clock -----------------------------------
     // A small ramp-shaped triangle (sharp corners, thin line, as tall as the digits) to the right of the clock,
-    // filling from the left with the accent colour: full at the output's
+    // filling from the left in the same colour as its outline (the clock's colour): full at the output's
     // maximum, empty at its minimum. Beside it the level as text (one decimal,
     // "-23.0dB"; "Muted" when muted; nothing at all for outputs without
     // volume control). It lives inside #clockDisplay, so it follows the clock's
@@ -4164,7 +4164,7 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
         var clockEl = document.getElementById('clockDisplay');
         if (!cfg || !cfg.enabled || !clockEl || !window.DisplayConfig.clock || !window.DisplayConfig.clock.enabled) return null;
         var SVGNS = 'http://www.w3.org/2000/svg';
-        var W = 22, H = 14;
+        var W = 44, H = 14;
         var accent = (window.DisplayConfig.colors && window.DisplayConfig.colors.accentColor) || 'rgb(0, 150, 255)';
         function svgEl(name, attrs) {
             var el = document.createElementNS(SVGNS, name);
@@ -4178,12 +4178,12 @@ window.DisplayConfig.buildFilterString = function buildFilterString(f) {
         wrap.id = 'volumeIndicator';
         wrap.style.cssText = 'display:none; align-items:center; height:1em; margin-left:1.6em; white-space:nowrap;';
         var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H });
-        svg.style.cssText = 'width:1.13em; height:0.72em; overflow:visible; flex:none;'; // as tall as the digits
+        svg.style.cssText = 'width:2.26em; height:0.72em; overflow:visible; flex:none;'; // as tall as the digits
         var clipId = 'volIndClip';
         var clip = svgEl('clipPath', { id: clipId });
         var clipRect = svgEl('rect', { x: '0', y: '0', width: '0', height: String(H) });
         clip.appendChild(clipRect);
-        var fill = svgEl('path', { d: pathD, fill: accent, stroke: 'none', 'clip-path': 'url(#' + clipId + ')' });
+        var fill = svgEl('path', { d: pathD, fill: 'currentColor', stroke: 'none', 'clip-path': 'url(#' + clipId + ')' });
         var outline = svgEl('path', { d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': '0.9', 'stroke-linejoin': 'miter' });
         svg.appendChild(clip);
         svg.appendChild(fill);
